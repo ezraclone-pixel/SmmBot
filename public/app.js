@@ -1,117 +1,78 @@
 const tg = window.Telegram.WebApp;
 tg.expand();
 
-const user = tg.initDataUnsafe?.user;
-
-// ---------------- LOGIN + REF ----------------
-async function login() {
-
-    const urlParams = new URLSearchParams(window.location.search);
-    const ref = urlParams.get("ref");
-
-    await fetch("/login", {
-        method: "POST",
-        headers: {"Content-Type":"application/json"},
-        body: JSON.stringify({
-            ...user,
-            ref
-        })
-    });
-
-    loadWallet();
-    loadLeaderboard();
+// App စဖွင့်ချိန်မှာ User Data Load လုပ်ရန်
+async function initUserData() {
+    const userId = tg.initDataUnsafe.user?.id || "test_user";
+    const response = await fetch(`/api/user/${userId}`);
+    const data = await response.json();
+    
+    // Wallet page က balance ကို update လုပ်ရန်
+    updateBalanceUI(data.points);
 }
 
-login();
+function updateBalanceUI(points) {
+    const balanceDisplay = document.querySelector('.balance-card h1');
+    if (balanceDisplay) balanceDisplay.innerText = points.toLocaleString();
+}
 
-// ---------------- DAILY ----------------
-async function claimDaily() {
+// Claim Function
+async function claimPoints() {
+    tg.HapticFeedback.impactOccurred('medium');
+    const userId = tg.initDataUnsafe.user?.id || "test_user";
+    const username = tg.initDataUnsafe.user?.first_name || "Guest";
 
-    const res = await fetch("/claim-daily", {
-        method: "POST",
-        headers: {"Content-Type":"application/json"},
-        body: JSON.stringify({ id: user.id })
-    });
-
-    const data = await res.json();
-
-    if (data.success) {
-        alert("+500 Points");
-        loadWallet();
-    } else {
-        alert("Wait cooldown");
+    try {
+        const response = await fetch('/api/claim', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ userId, username })
+        });
+        
+        const data = await response.json();
+        if (data.success) {
+            tg.showAlert(`အောင်မြင်ပါတယ်! 500 Pts ရရှိပါပြီ။`);
+            updateBalanceUI(data.points);
+        }
+    } catch (err) {
+        tg.showAlert("Error: Server နဲ့ မချိတ်ဆက်နိုင်ပါ။");
     }
 }
 
-// ---------------- ORDER ----------------
-async function order(service) {
-
-    let link = prompt("Enter link");
-    let amount = prompt("Amount");
-
-    await fetch("/order", {
-        method: "POST",
-        headers: {"Content-Type":"application/json"},
-        body: JSON.stringify({
-            id: user.id,
-            service,
-            amount,
-            link
-        })
-    });
-
-    alert("Order placed");
-}
-
-// ---------------- WITHDRAW ----------------
-async function withdraw() {
-
-    let amount = prompt("Withdraw amount");
-
-    const res = await fetch("/withdraw", {
-        method: "POST",
-        headers: {"Content-Type":"application/json"},
-        body: JSON.stringify({
-            id: user.id,
-            amount: parseInt(amount)
-        })
-    });
-
-    const data = await res.json();
-
-    alert(data.success ? "Requested" : data.msg);
-}
-
-// ---------------- WALLET ----------------
-async function loadWallet() {
-
-    const res = await fetch("/leaderboard");
-    const users = await res.json();
-
-    const me = users.find(u => u.id === user.id);
-
-    if (me) {
-        document.querySelector(".balance-card h1").innerText = me.points;
-    }
-}
-
-// ---------------- LEADERBOARD ----------------
+// Leaderboard Function
 async function loadLeaderboard() {
+    try {
+        const response = await fetch('/api/leaderboard');
+        const users = await response.json();
+        const list = document.querySelector('.leaderboard-list');
+        if (!list) return;
 
-    const res = await fetch("/leaderboard");
-    const users = await res.json();
-
-    const box = document.querySelector(".leaderboard-list");
-    if (!box) return;
-
-    box.innerHTML = "";
-
-    users.slice(0,10).forEach((u,i)=>{
-
-        box.innerHTML += `
-        <div class="rank-item">
-            <div>${i+1}. ${u.name}</div>
-            <div>${u.points}</div>
-        </div>`;
-    });
+        list.innerHTML = '';
+        users.forEach((user, index) => {
+            const rankClass = index === 0 ? 'rank-gold' : '';
+            const icon = index === 0 ? '<i class="fas fa-crown" style="color:var(--gold)"></i>' : index + 1;
+            
+            list.innerHTML += `
+                <div class="rank-item ${rankClass}">
+                    <div class="rank-info">
+                        <span class="rank-number">${icon}</span>
+                        <span>${user.username}</span>
+                    </div>
+                    <span class="rank-points">${user.points.toLocaleString()}</span>
+                </div>`;
+        });
+    } catch (err) {
+        console.error("Leaderboard load error:", err);
+    }
 }
+
+// Page ပြောင်းရင် Leaderboard ကို load လုပ်ပေးရန်
+function showPage(pageId, element) {
+    // ... သင်ရေးထားပြီးသား showPage code ...
+    if (pageId === 'leaderboard') loadLeaderboard();
+    if (pageId === 'wallet') initUserData();
+}
+
+// စဖွင့်ချိန်မှာ load လုပ်ရန်
+initUserData();
+

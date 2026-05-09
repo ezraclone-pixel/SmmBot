@@ -1,160 +1,64 @@
-const express = require("express");
-const fs = require("fs");
-const path = require("path");
+const express = require('express');
+const mongoose = require('mongoose');
+const dotenv = require('dotenv');
+const path = require('path');
 
+dotenv.config();
 const app = express();
-
 app.use(express.json());
-app.use(express.static("public"));
+app.use(express.static('public'));
 
-const DB = "./database/users.json";
-const ORDERS = "./database/orders.json";
-const WITHDRAW = "./database/withdraw.json";
+// MongoDB Connection
+mongoose.connect(process.env.MONGO_URI)
+    .then(() => console.log('✅ MongoDB Connected'))
+    .catch(err => console.error('❌ DB Connection Error:', err));
 
-// ---------------- HELPERS ----------------
-function read(file) {
-    return JSON.parse(fs.readFileSync(file));
-}
+// User Schema & Model
+const userSchema = new mongoose.Schema({
+    userId: { type: String, unique: true, required: true },
+    username: { type: String, default: "User" },
+    points: { type: Number, default: 0 }
+});
+const User = mongoose.model('User', userSchema);
 
-function write(file, data) {
-    fs.writeFileSync(file, JSON.stringify(data, null, 2));
-}
-
-// ---------------- LOGIN + REFERRAL ----------------
-app.post("/login", (req, res) => {
-
-    let users = read(DB);
-
-    const user = req.body;
-    const ref = req.body.ref;
-
-    let exists = users.find(u => u.id === user.id);
-
-    if (!exists) {
-
-        let newUser = {
-            id: user.id,
-            name: user.first_name,
-            username: user.username || "",
-            points: 0,
-            lastClaim: 0,
-            refBy: ref || null,
-            referrals: 0
-        };
-
-        users.push(newUser);
-
-        // referral reward
-        if (ref) {
-            let refUser = users.find(u => u.id == ref);
-            if (refUser) {
-                refUser.points += 1000;
-                refUser.referrals += 1;
-            }
+// 💰 Claim Point API
+app.post('/api/claim', async (req, res) => {
+    const { userId, username } = req.body;
+    try {
+        let user = await User.findOne({ userId });
+        if (!user) {
+            user = new User({ userId, username, points: 0 });
         }
-
-        write(DB, users);
+        
+        user.points += 500; // 500 points ပေါင်းထည့်ခြင်း
+        await user.save();
+        
+        res.json({ success: true, points: user.points });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
     }
-
-    res.json({ success: true });
 });
 
-// ---------------- DAILY REWARD ----------------
-app.post("/claim-daily", (req, res) => {
-
-    let users = read(DB);
-
-    const user = users.find(u => u.id === req.body.id);
-
-    const now = Date.now();
-    const day = 86400000;
-
-    if (now - user.lastClaim < day) {
-        return res.json({
-            success: false,
-            cooldown: user.lastClaim + day - now
-        });
+// 🏆 Leaderboard API
+app.get('/api/leaderboard', async (req, res) => {
+    try {
+        const topUsers = await User.find().sort({ points: -1 }).limit(10);
+        res.json(topUsers);
+    } catch (err) {
+        res.status(500).json({ success: false });
     }
-
-    user.points += 500;
-    user.lastClaim = now;
-
-    write(DB, users);
-
-    res.json({ success: true, points: user.points });
 });
 
-// ---------------- ORDER SYSTEM ----------------
-app.post("/order", (req, res) => {
-
-    let orders = read(ORDERS);
-    let users = read(DB);
-
-    const user = users.find(u => u.id === req.body.id);
-
-    const order = {
-        orderId: Date.now(),
-        userId: user.id,
-        name: user.name,
-        service: req.body.service,
-        amount: req.body.amount,
-        link: req.body.link,
-        status: "pending",
-        time: Date.now()
-    };
-
-    orders.push(order);
-
-    write(ORDERS, orders);
-
-    res.json({ success: true });
-});
-
-// ---------------- MY ORDERS ----------------
-app.post("/my-orders", (req, res) => {
-
-    let orders = read(ORDERS);
-
-    res.json(orders.filter(o => o.userId === req.body.id));
-});
-
-// ---------------- WITHDRAW ----------------
-app.post("/withdraw", (req, res) => {
-
-    let users = read(DB);
-    let withdraws = read(WITHDRAW);
-
-    const user = users.find(u => u.id === req.body.id);
-
-    if (user.points < req.body.amount) {
-        return res.json({ success: false, msg: "Not enough points" });
+// 👤 Get User Data (For Wallet)
+app.get('/api/user/:id', async (req, res) => {
+    try {
+        const user = await User.findOne({ userId: req.params.id });
+        res.json(user || { points: 0 });
+    } catch (err) {
+        res.status(500).json({ success: false });
     }
-
-    user.points -= req.body.amount;
-
-    withdraws.push({
-        id: Date.now(),
-        userId: user.id,
-        name: user.name,
-        amount: req.body.amount,
-        status: "pending"
-    });
-
-    write(DB, users);
-    write(WITHDRAW, withdraws);
-
-    res.json({ success: true });
-});
-
-// ---------------- LEADERBOARD ----------------
-app.get("/leaderboard", (req, res) => {
-
-    let users = read(DB);
-
-    users.sort((a, b) => b.points - a.points);
-
-    res.json(users);
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log("SERVER RUNNING"));
+app.listen(PORT, () => console.log(`🚀 Server running on port ${PORT}`));
+
